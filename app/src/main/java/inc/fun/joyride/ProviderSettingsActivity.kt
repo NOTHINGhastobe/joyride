@@ -36,6 +36,7 @@ class ProviderSettingsActivity : Activity() {
     private lateinit var nameInput: EditText
     private lateinit var baseUrlInput: EditText
     private lateinit var apiKeyInput: EditText
+    private lateinit var modelSpinner: Spinner
     private lateinit var modelIdInput: EditText
     private lateinit var enabledCheck: CheckBox
     private lateinit var visionCheck: CheckBox
@@ -102,6 +103,11 @@ class ProviderSettingsActivity : Activity() {
         container.addView(apiKeyInput)
 
         container.addView(label("Model ID"))
+        val fetchModelsBtn = Button(this).apply { text = "Fetch Available Models" }
+        modelSpinner = Spinner(this).apply { visibility = View.GONE }
+        fetchModelsBtn.setOnClickListener { fetchModels() }
+        container.addView(fetchModelsBtn)
+        container.addView(modelSpinner)
         modelIdInput = EditText(this).apply { hint = "e.g. meta/llama-3.2-90b-vision-instruct" }
         container.addView(modelIdInput)
 
@@ -203,6 +209,38 @@ class ProviderSettingsActivity : Activity() {
         store.setAuthMode(AuthMode.API_KEY)
         statusText.text = "Saved and selected ${config.name}"
         reloadProviders(config.id)
+    }
+
+    private fun fetchModels() {
+        val config = readFormConfig()
+        val key = apiKeyInput.text.toString().trim()
+        statusText.text = "Fetching models..."
+        scope.launch {
+            val result = OpenAiCompatibleProvider(config, key).listModels()
+            result.fold(
+                onSuccess = { models ->
+                    if (models.isEmpty()) {
+                        statusText.text = "No models returned by provider."
+                        modelSpinner.visibility = View.GONE
+                    } else {
+                        val adapter = ArrayAdapter(this@ProviderSettingsActivity, android.R.layout.simple_spinner_item, models)
+                        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+                        modelSpinner.adapter = adapter
+                        modelSpinner.visibility = View.VISIBLE
+                        val currentIdx = models.indexOf(modelIdInput.text.toString().trim()).coerceAtLeast(0)
+                        modelSpinner.setSelection(currentIdx)
+                        modelSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                                modelIdInput.setText(models[position])
+                            }
+                            override fun onNothingSelected(parent: AdapterView<*>?) {}
+                        }
+                        statusText.text = "Loaded ${models.size} models."
+                    }
+                },
+                onFailure = { statusText.text = "Failed to fetch models: ${it.message}" }
+            )
+        }
     }
 
     private fun testConnection() {

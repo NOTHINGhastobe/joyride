@@ -45,6 +45,55 @@ class OpenAiCompatibleProvider(
         }
     }
 
+    suspend fun listModels(): Result<List<String>> = withContext(Dispatchers.IO) {
+        runCatching {
+            if (config.baseUrl.isBlank()) throw ProviderException.UnsupportedFeature("Base URL is required")
+            if (apiKey.isBlank()) throw ProviderException.Unauthorized("API key is required")
+            val endpoint = buildModelsUrl(config.baseUrl)
+            val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = connectTimeoutMs
+                readTimeout = readTimeoutMs
+                useCaches = false
+                setRequestProperty("Accept", "application/json")
+                setRequestProperty("Authorization", "Bearer $apiKey")
+                config.customHeaders.forEach { (k, v) ->
+                    if (!k.equals("Authorization", ignoreCase = true) && k.isNotBlank()) {
+                        setRequestProperty(k, v)
+                    }
+                }
+            }
+            try {
+                val status = conn.responseCode
+                if (status !in 200..299) {
+                    val errorText = runCatching {
+                        conn.errorStream?.bufferedReader(StandardCharsets.UTF_8)?.use { it.readText() }
+                    }.getOrNull().orEmpty()
+                    throw mapHttpError(status, errorText)
+                }
+                val body = conn.inputStream.bufferedReader(StandardCharsets.UTF_8).use { it.readText() }
+                val data = JSONObject(body).optJSONArray("data") ?: JSONArray()
+                val models = mutableListOf<String>()
+                for (i in 0 until data.length()) {
+                    val id = data.optJSONObject(i)?.optString("id", "")?.takeIf { it.isNotBlank() } ?: continue
+                    models.add(id)
+                }
+                models.sorted()
+            } finally {
+                conn.disconnect()
+            }
+        }
+    }
+
+    internal fun buildModelsUrl(baseUrl: String): String {
+        val trimmed = baseUrl.trim().trimEnd('/')
+        if (trimmed.endsWith("/models")) return trimmed
+        if (trimmed.endsWith("/chat/completions")) return trimmed.removeSuffix("/chat/completions") + "/models"
+        val uri = URL(trimmed)
+        val path = uri.path.trimEnd('/')
+        return if (path.isEmpty()) "$trimmed/v1/models" else "$trimmed/models"
+    }
+
     internal fun buildChatCompletionsUrl(baseUrl: String): String {
         val trimmed = baseUrl.trim().trimEnd('/')
         if (trimmed.endsWith("/chat/completions")) return trimmed
