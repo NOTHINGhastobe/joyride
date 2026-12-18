@@ -43,6 +43,10 @@ class MainActivity : ComponentActivity() {
     }
     private enum class Page { WELCOME, SIGN_IN, ACCESS, HOME }
     private val login by lazy { ChatLogin(applicationContext) }
+    private val providerStore by lazy { inc.`fun`.joyride.provider.ProviderStore(applicationContext) }
+    private fun isAuthenticated(): Boolean =
+        (providerStore.authMode == inc.`fun`.joyride.provider.AuthMode.API_KEY && providerStore.isReady()) || login.signedIn
+    private fun openProviderSettings() = startActivity(Intent(this, ProviderSettingsActivity::class.java))
     private val setup by lazy { getSharedPreferences("setup", MODE_PRIVATE) }
     private val live get() = SkydiveForeground.active != null
     private val connected get() = SkydiveWindows.instance != null
@@ -96,7 +100,7 @@ class MainActivity : ComponentActivity() {
             live -> Page.HOME
             saved != null -> saved
             !setup.getBoolean("welcomed", false) -> Page.WELCOME
-            !login.signedIn -> Page.SIGN_IN
+            !isAuthenticated() -> Page.SIGN_IN
             !setup.getBoolean("finished", false) -> Page.ACCESS
             else -> Page.HOME
         })
@@ -128,7 +132,7 @@ class MainActivity : ComponentActivity() {
                 setup.edit().putBoolean("welcomed", true).apply()
                 show(Page.SIGN_IN)
             }
-            Page.SIGN_IN -> SetupView(this, false, ::goBack, ::signIn) {}
+            Page.SIGN_IN -> SetupView(this, false, ::goBack, ::signIn) { openProviderSettings() }
             Page.ACCESS -> SetupView(this, true, ::goBack, ::enableAccess, ::skip)
             Page.HOME -> HomeView(this, {
                 if (live) SkydiveForeground.active?.end() else startVoice()
@@ -183,7 +187,7 @@ class MainActivity : ComponentActivity() {
             awaitingLogin = false
             return show(Page.ACCESS)
         }
-        if ((page == Page.ACCESS || page == Page.HOME) && !login.signedIn && !live) {
+        if ((page == Page.ACCESS || page == Page.HOME) && !isAuthenticated() && !live) {
             pendingStart = false
             controlsWait.deadline = 0L
             return show(Page.SIGN_IN)
@@ -433,7 +437,7 @@ class MainActivity : ComponentActivity() {
         if (page != Page.HOME || accessDenied || live || pendingStart) return
         offerWidget = false
         message = ""
-        if (!login.signedIn) return show(Page.SIGN_IN)
+        if (!isAuthenticated()) return show(Page.SIGN_IN)
         pendingStart = true
         controlsWait.begin(SystemClock.uptimeMillis())
         refresh()
@@ -470,7 +474,7 @@ class MainActivity : ComponentActivity() {
         super.onActivityResult(code, result, data)
         if (code != SCREEN || !pendingStart) return
         pendingStart = false
-        if (result == RESULT_OK && data != null && login.signedIn && !live) {
+        if (result == RESULT_OK && data != null && isAuthenticated() && !live) {
             if (!connected) message = getString(R.string.controls_timeout)
             else startForegroundService(Intent(this, SkydiveForeground::class.java)
                 .putExtra("projection", data).putExtra("task", ""))

@@ -35,6 +35,7 @@ class SkydiveForeground : android.app.Service() {
     private var controls: SkydiveOverlays? = null
     private var gesture: SkydiveGesture? = null
     private var peer: SkydivePeer? = null
+    private var apiKeySession: ApiKeySession? = null
     private var target: SkydiveWindows.Target? = null
     private var serial = 0L
     private var w = 0
@@ -76,7 +77,11 @@ class SkydiveForeground : android.app.Service() {
             MainActivity.update(getString(R.string.connecting))
             StartWidget.refresh(this)
             check(ax.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME))
-            peer = SkydivePeer(this, task, projection, captureSize()).also { it.start() }
+            if (inc.`fun`.joyride.provider.ProviderStore(this).authMode == inc.`fun`.joyride.provider.AuthMode.API_KEY) {
+                apiKeySession = ApiKeySession(this, task, projection, captureSize()).also { it.start() }
+            } else {
+                peer = SkydivePeer(this, task, projection, captureSize()).also { it.start() }
+            }
             main.postDelayed(deadline, handshake.toLong())
             main.postDelayed({ end(getString(R.string.pill_timeout), timedOut = true) },
                 transport.getLong("skydiveCallMs"))
@@ -185,6 +190,7 @@ class SkydiveForeground : android.app.Service() {
         gesture?.cancel()
         unregisterReceiver(locked)
         peer?.close()
+        apiKeySession?.close()
         val pillShown = try {
             timedOut && reason != null && controls?.showEndPill(reason) == true
         } catch (e: RuntimeException) {
