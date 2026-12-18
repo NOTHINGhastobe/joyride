@@ -15,7 +15,6 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
-      - uses: android-actions/setup-android@v3
       - name: Run unit tests & build debug APK
         run: ./gradlew testDebugUnitTest assembleDebug
       - uses: actions/upload-artifact@v4
