@@ -340,7 +340,8 @@ internal class SetupView(
         }, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.CENTER))
     }
 
-    fun show(title: String, body: CharSequence, button: String, canSkip: Boolean = false, busy: Boolean = false) {
+    fun show(title: String, body: CharSequence, button: String, canSkip: Boolean = false, busy: Boolean = false, skipText: String = "Skip for now") {
+        later.text = skipText
         heading.text = title
         detail.text = body
         action.text = button

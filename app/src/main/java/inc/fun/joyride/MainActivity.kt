@@ -183,7 +183,7 @@ class MainActivity : ComponentActivity() {
             signInError = null
             offerWidget = false
         }
-        if (page == Page.SIGN_IN && awaitingLogin && login.signedIn) {
+        if (page == Page.SIGN_IN && isAuthenticated()) {
             awaitingLogin = false
             return show(Page.ACCESS)
         }
@@ -201,7 +201,8 @@ class MainActivity : ComponentActivity() {
                     if (browserUrl == null) "Opening sign-in…" else "Continue sign-in", busy = browserUrl == null)
                 else view.show(title,
                     signInError ?: getString(R.string.sharing_notice),
-                    if (login.signedIn) "Continue" else "Sign in with ChatGPT")
+                    if (login.signedIn) "Continue" else "Sign in with ChatGPT",
+                    canSkip = true, skipText = "Use API Key Provider")
             } else {
                 val title = "I can use any app you ask me to"
                 val controls = getString(R.string.controls_name)
