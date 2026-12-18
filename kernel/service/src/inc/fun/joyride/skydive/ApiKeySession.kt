@@ -1,15 +1,18 @@
 package inc.`fun`.joyride.skydive
 
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.media.ImageReader
 import android.media.projection.MediaProjection
+import android.media.projection.MediaProjectionManager
 import android.os.Handler
 import android.os.Looper
 import android.util.Base64
-import android.util.Size
 import inc.`fun`.joyride.provider.ChatMessage
 import inc.`fun`.joyride.provider.ChatRequest
 import inc.`fun`.joyride.provider.ChatToolCall
@@ -31,18 +34,18 @@ import kotlin.coroutines.resume
 
 /**
  * Runs an OpenAI-compatible Chat Completions session using the configured API key provider,
- * routing tool calls through Joyride's existing pointer/accessibility action infrastructure.
+ * routing tool calls through Joyride's existing action execution infrastructure.
  */
 internal class ApiKeySession(
     private val owner: SkydiveForeground,
     private val task: String,
-    private val projection: MediaProjection,
-    private val size: Size
+    private val permission: Intent,
+    private val size: Pair<Int, Int>
 ) : AutoCloseable {
     private val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
     private val main = Handler(Looper.getMainLooper())
-    private val pointer = SkydivePointer(owner)
     @Volatile private var closed = false
+    private var projection: MediaProjection? = null
     private var virtualDisplay: VirtualDisplay? = null
     private var imageReader: ImageReader? = null
 
@@ -51,12 +54,14 @@ internal class ApiKeySession(
         val config = store.selectedProvider()
         val apiKey = config?.let { store.getApiKey(it.id) }
         if (config == null || apiKey.isNullOrBlank()) {
-            owner.finish("No API key provider configured")
+            owner.end("No API key provider configured")
             return
         }
         val provider = OpenAiCompatibleProvider(config, apiKey)
+        val manager = owner.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+        projection = manager.getMediaProjection(Activity.RESULT_OK, permission)
         setupCapture()
-        owner.activate()
+        owner.connected(voice = false)
 
         scope.launch {
             try {
@@ -127,39 +132,23 @@ internal class ApiKeySession(
                 val done: (Boolean) -> Unit = { ok ->
                     if (cont.isActive) cont.resume(ok)
                 }
-                when (call.name) {
-                    "click" -> pointer.click(
-                        args.optDouble("x", 0.5).toFloat(),
-                        args.optDouble("y", 0.5).toFloat(),
-                        done
-                    )
-                    "long_press" -> pointer.longPress(
-                        args.optDouble("x", 0.5).toFloat(),
-                        args.optDouble("y", 0.5).toFloat(),
-                        done
-                    )
-                    "scroll" -> pointer.scroll(
-                        args.optDouble("x", 0.5).toFloat(),
-                        args.optDouble("y", 0.5).toFloat(),
-                        args.optString("direction", "down"),
-                        done
-                    )
-                    "back" -> pointer.back(done)
-                    "home" -> pointer.home(done)
-                    "wait" -> main.postDelayed({ done(true) }, args.optLong("ms", 1000L).coerceIn(100L, 5000L))
-                    else -> done(false)
+                if (call.name == "wait") {
+                    main.postDelayed({ done(true) }, args.optLong("ms", 1000L).coerceIn(100L, 5000L))
+                } else {
+                    owner.perform(call.name, args, done)
                 }
             }
         }
     }
 
     private fun setupCapture() {
-        val reader = ImageReader.newInstance(size.width, size.height, PixelFormat.RGBA_8888, 2)
+        val (w, h) = size
+        val reader = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 2)
         imageReader = reader
-        virtualDisplay = projection.createVirtualDisplay(
+        virtualDisplay = projection?.createVirtualDisplay(
             "JoyrideApiKeyCapture",
-            size.width,
-            size.height,
+            w,
+            h,
             owner.resources.displayMetrics.densityDpi,
             DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
             reader.surface,
@@ -171,19 +160,20 @@ internal class ApiKeySession(
     private fun captureJpegBase64(): String? {
         val reader = imageReader ?: return null
         val image = reader.acquireLatestImage() ?: return null
+        val (w, h) = size
         return try {
             val plane = image.planes[0]
             val buffer = plane.buffer
             val pixelStride = plane.pixelStride
             val rowStride = plane.rowStride
-            val rowPadding = rowStride - pixelStride * size.width
+            val rowPadding = rowStride - pixelStride * w
             val bitmap = Bitmap.createBitmap(
-                size.width + rowPadding / pixelStride,
-                size.height,
+                w + rowPadding / pixelStride,
+                h,
                 Bitmap.Config.ARGB_8888
             )
             bitmap.copyPixelsFromBuffer(buffer)
-            val cropped = Bitmap.createBitmap(bitmap, 0, 0, size.width, size.height)
+            val cropped = Bitmap.createBitmap(bitmap, 0, 0, w, h)
             if (cropped !== bitmap) bitmap.recycle()
             val out = ByteArrayOutputStream()
             cropped.compress(Bitmap.CompressFormat.JPEG, 70, out)
@@ -198,7 +188,7 @@ internal class ApiKeySession(
 
     private fun finishOnMain(error: String?, denied: Boolean = false) {
         if (closed) return
-        main.post { owner.finish(error, denied) }
+        main.post { owner.end(error, accessDenied = denied) }
     }
 
     override fun close() {
@@ -208,7 +198,8 @@ internal class ApiKeySession(
         virtualDisplay = null
         imageReader?.close()
         imageReader = null
-        pointer.close()
+        projection?.stop()
+        projection = null
     }
 
     private fun defaultTools(): List<ChatToolDefinition> {
