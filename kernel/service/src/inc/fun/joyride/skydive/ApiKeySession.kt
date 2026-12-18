@@ -135,7 +135,7 @@ internal class ApiKeySession(
                 if (call.name == "wait") {
                     main.postDelayed({ done(true) }, args.optLong("ms", 1000L).coerceIn(100L, 5000L))
                 } else {
-                    owner.perform(call.name, args, done)
+                    owner.dispatch(call.name, args, done)
                 }
             }
         }
