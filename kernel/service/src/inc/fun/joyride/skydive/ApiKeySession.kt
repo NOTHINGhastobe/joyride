@@ -13,6 +13,7 @@ import android.media.projection.MediaProjectionManager
 import android.os.Handler
 import android.os.Looper
 import android.util.Base64
+import android.util.Log
 import inc.`fun`.joyride.provider.ChatMessage
 import inc.`fun`.joyride.provider.ChatRequest
 import inc.`fun`.joyride.provider.ChatToolCall
@@ -58,6 +59,12 @@ internal class ApiKeySession(
             return
         }
         val provider = OpenAiCompatibleProvider(config, apiKey)
+        Log.i(
+            "Joyride",
+            "ApiKeySession start provider=${config.name} model=${config.modelId} " +
+                "vision=${config.capabilities.supportsVision} tools=${config.capabilities.supportsTools} " +
+                "stream=${config.capabilities.supportsStreaming}"
+        )
         val manager = owner.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
         projection = manager.getMediaProjection(Activity.RESULT_OK, permission)
         setupCapture()
@@ -67,10 +74,13 @@ internal class ApiKeySession(
             try {
                 runLoop(provider)
             } catch (e: ProviderException.Unauthorized) {
+                Log.w("Joyride", "ApiKeySession unauthorized: ${e.message}")
                 finishOnMain(e.message ?: "API key unauthorized", denied = true)
             } catch (e: ProviderException) {
+                Log.w("Joyride", "ApiKeySession provider error: ${e.javaClass.simpleName}: ${e.message}")
                 finishOnMain(e.message ?: "Provider error")
             } catch (e: Exception) {
+                Log.w("Joyride", "ApiKeySession interrupted: ${e.javaClass.simpleName}")
                 if (!closed) finishOnMain("Session interrupted")
             }
         }
@@ -100,20 +110,29 @@ internal class ApiKeySession(
             val response = provider.chatCompletion(
                 ChatRequest(messages = history, tools = tools, maxTokens = 512, temperature = 0.2)
             )
+            Log.i(
+                "Joyride",
+                "ApiKeySession turn=$turn frame=${frameBase64 != null} " +
+                    "finish=${response.finishReason} tools=${response.toolCalls.size} " +
+                    "hasText=${!response.text.isNullOrBlank()}"
+            )
             history.add(ChatMessage.Assistant(response.text, response.toolCalls))
 
             if (response.toolCalls.isEmpty()) {
-                finishOnMain(null)
+                val summary = response.text?.trim()?.take(180)?.takeIf { it.isNotEmpty() }
+                finishOnMain(summary)
                 return
             }
 
             for (call in response.toolCalls) {
                 if (closed) return
                 if (call.name == "hangup") {
+                    Log.i("Joyride", "ApiKeySession tool=hangup")
                     finishOnMain(null)
                     return
                 }
                 val ok = executeToolCall(call)
+                Log.i("Joyride", "ApiKeySession tool=${call.name} ok=$ok")
                 history.add(ChatMessage.ToolResult(call.id, if (ok) "ok" else "failed"))
                 delay(350)
             }
